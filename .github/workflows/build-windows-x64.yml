@@ -94,8 +94,12 @@ jobs:
         shell: pwsh
         working-directory: upstream/rustdesk-master
         run: |
-          & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet x64-windows-static
+          $installRoot = Join-Path $env:VCPKG_ROOT 'installed'
+          & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet x64-windows-static --x-install-root="$installRoot"
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg install failed' }
+          if (-not (Test-Path (Join-Path $installRoot 'x64-windows-static/include/libavcodec/avcodec.h'))) {
+            throw 'FFmpeg headers are missing from the Cargo search path'
+          }
 
       - name: Resolve Flutter dependencies
         shell: pwsh
