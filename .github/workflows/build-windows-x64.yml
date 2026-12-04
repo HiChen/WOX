@@ -33,7 +33,7 @@ jobs:
                 try { $sourceStream.CopyTo($targetStream) } finally { $sourceStream.Dispose() }
               }
             } finally { $targetStream.Dispose() }
-            $expected = '173fb23474646d2d9c58b8b8f9afd103d715b02e76696999ef362ae135dee176'
+            $expected = 'bdadf097f167295ace4b86fd5c377a5276ae9a29ddfb3f36e5e7df0f5ed6249c'
             if ((Get-FileHash 'WOX-Windows-CI-source.tar.gz' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
               throw 'WOX source bundle checksum mismatch'
             }
