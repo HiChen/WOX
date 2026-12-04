@@ -1,0 +1,120 @@
+name: Build WOX Windows x64
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static
+      VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Expand WOX source bundle
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'upstream/rustdesk-master/build.py')) {
+            $parts = @(Get-ChildItem 'ci-bundle/WOX-Windows-CI-source.tar.gz.part*' | Sort-Object Name)
+            if ($parts.Count -eq 0) {
+              throw 'WOX source bundle parts are missing'
+            }
+            $targetStream = [System.IO.File]::Create('WOX-Windows-CI-source.tar.gz')
+            try {
+              foreach ($part in $parts) {
+                $sourceStream = [System.IO.File]::OpenRead($part.FullName)
+                try { $sourceStream.CopyTo($targetStream) } finally { $sourceStream.Dispose() }
+              }
+            } finally { $targetStream.Dispose() }
+            $expected = '173fb23474646d2d9c58b8b8f9afd103d715b02e76696999ef362ae135dee176'
+            if ((Get-FileHash 'WOX-Windows-CI-source.tar.gz' -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+              throw 'WOX source bundle checksum mismatch'
+            }
+            tar -xzf WOX-Windows-CI-source.tar.gz
+            if ($LASTEXITCODE -ne 0) { throw 'WOX source extraction failed' }
+          }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: '15.0.6'
+
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+
+      - name: Restore pinned Flutter bridge
+        shell: pwsh
+        run: |
+          $zip = 'vendor/bridge-artifact-26f17dff.zip'
+          $expected = '98cea5aa83eebb61c2bc749f7c2a9cbe0463f7e828d595ab021c8844f99adb26'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'WOX bridge archive checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath upstream/rustdesk-master -Force
+
+      - name: Prepare Flutter Windows engine
+        shell: pwsh
+        working-directory: upstream/rustdesk-master
+        run: |
+          flutter precache --windows
+          $url = 'https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip'
+          Invoke-WebRequest -Uri $url -OutFile windows-x64-release.zip
+          $expected = 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e'
+          if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'Flutter Windows engine checksum mismatch'
+          }
+          Expand-Archive windows-x64-release.zip -DestinationPath windows-x64-release
+          $flutterRoot = Split-Path (Split-Path (Get-Command flutter).Source)
+          $destination = Join-Path $flutterRoot 'bin/cache/artifacts/engine/windows-x64-release'
+          Copy-Item windows-x64-release/* $destination -Recurse -Force
+          git -C $flutterRoot apply (Resolve-Path '.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff')
+
+      - name: Install native libraries
+        shell: pwsh
+        working-directory: upstream/rustdesk-master
+        run: |
+          & "$env:VCPKG_ROOT\vcpkg.exe" install --triplet x64-windows-static
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg install failed' }
+
+      - name: Resolve Flutter dependencies
+        shell: pwsh
+        working-directory: upstream/rustdesk-master/flutter
+        run: |
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed' }
+
+      - name: Build installer
+        shell: pwsh
+        working-directory: upstream/rustdesk-master
+        run: |
+          python build.py --portable --flutter --hwcodec
+          if ($LASTEXITCODE -ne 0) { throw 'WOX build failed' }
+          if (-not (Test-Path 'wox-1.5.3-install.exe')) { throw 'Windows installer missing' }
+          Get-FileHash 'wox-1.5.3-install.exe' -Algorithm SHA256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WOX-Windows-x64-installer
+          path: upstream/rustdesk-master/wox-1.5.3-install.exe
+          if-no-files-found: error
