@@ -40,6 +40,7 @@ jobs:
             tar -xzf WOX-Windows-CI-source.tar.gz
             if ($LASTEXITCODE -ne 0) { throw 'WOX source extraction failed' }
           }
+          Copy-Item 'ci-overrides/build.py' 'upstream/rustdesk-master/build.py' -Force
           foreach ($path in @('upstream/rustdesk-master/flutter/lib/native/common.dart', 'upstream/rustdesk-master/flutter/lib/native/custom_cursor.dart', 'upstream/rustdesk-master/flutter/lib/native/win32.dart')) {
             if (-not (Test-Path $path)) { throw "Missing Flutter source: $path" }
           }
